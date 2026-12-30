@@ -1,0 +1,112 @@
+name: Robô de dados
+
+on:
+  schedule:
+    - cron: "17 * * * *" # acorda a cada hora; o programa decide o que já está na hora de buscar
+  workflow_dispatch:
+    inputs:
+      forcar:
+        description: Buscar tudo agora, mesmo fora da hora
+        type: boolean
+        default: false
+  push: # roda também quando você aprova (Merge) um texto ou um conserto
+    branches: [main]
+    paths: ["robo/**", "base/**", "publico/**", "conteudo/**", "estados.json", ".github/workflows/robo.yml"]
+
+permissions: {}
+
+concurrency: # nunca dois robôs ao mesmo tempo
+  group: dados
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write # guardar os dados na branch "dados"
+      pages: write
+      id-token: write
+      issues: write # avisar quando uma fonte falha
+      actions: write # chamar o conserto automático
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pegar os últimos dados bons
+        run: |
+          set +e
+          git ls-remote --exit-code origin refs/heads/dados
+          r=$?
+          set -e
+          if [ $r -eq 0 ]; then
+            git fetch --depth 1 origin dados
+            mkdir dados
+            git archive FETCH_HEAD | tar -x -C dados
+          elif [ $r -eq 2 ]; then
+            echo "Primeira vez: ainda não há dados."
+            mkdir -p dados
+          else
+            echo "Não consegui ler os dados antigos. Paro aqui para não apagar nada."
+            exit 1
+          fi
+
+      - name: Buscar os dados
+        env:
+          INMET_TOKEN: ${{ secrets.INMET_TOKEN }}
+        run: python3 -m robo ${{ inputs.forcar && '--forcar' || '' }}
+
+      - name: Guardar os dados
+        run: |
+          cd dados
+          git init -q -b dados
+          git config user.name "robo-clima"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Dados de $(TZ=America/Fortaleza date '+%d/%m/%Y %H:%M')"
+          git -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+            push -q --force "https://github.com/$GITHUB_REPOSITORY.git" dados
+          rm -rf .git
+
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dados/site
+      - id: pages
+        uses: actions/deploy-pages@v5
+
+      - name: Avisar se alguma fonte falhou 3 vezes seguidas
+        run: python3 -m robo.avisar
+
+      - name: Manter o agendamento ligado # o GitHub desliga agendamentos após 60 dias sem commits
+        run: |
+          for w in robo.yml resumos.yml; do
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w/enable"
+          done
+
+  # Se o próprio robô quebrar (e não só uma fonte), também abre uma Issue na 3ª vez.
+  quebrou:
+    needs: atualizar
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          falhas=$(gh run list --workflow robo.yml --branch main --status completed --limit 2 --json conclusion --jq '[.[]|select(.conclusion=="failure")]|length')
+          abertas=$(gh issue list --label robo-quebrou --state open --json number --jq length)
+          echo "falhas anteriores: $falhas, issues abertas: $abertas"
+          if [ "$falhas" -ge 2 ] && [ "$abertas" -eq 0 ]; then
+            gh label create robo-quebrou --color B60205 --force
+            url=$(gh issue create --title "Robô: o programa parou de funcionar" --label robo-quebrou --assignee "$GITHUB_REPOSITORY_OWNER" \
+              --body "O robô falhou 3 vezes seguidas. O app continua com o último dado bom. Detalhes: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+            gh workflow run conserto.yml -f issue="${url##*/}" -f fonte=programa -f execucao="$GITHUB_RUN_ID"
+          fi

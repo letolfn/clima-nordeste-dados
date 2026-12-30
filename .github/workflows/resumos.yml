@@ -1,0 +1,56 @@
+name: Textos com IA
+
+on:
+  schedule:
+    - cron: "23 12 2 * *" # resumo: todo dia 2
+    - cron: "23 12 5 1 *" # curiosidade de janeiro: profetas da chuva
+    - cron: "23 12 10 3 *" # curiosidade de março: antes do Dia de São José (19)
+  workflow_dispatch:
+    inputs:
+      tipo:
+        description: Qual texto escrever
+        type: choice
+        options: [mensal, curiosidade]
+
+permissions: {}
+
+concurrency: textos
+
+jobs:
+  escrever:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TIPO: ${{ inputs.tipo || (github.event.schedule == '23 12 2 * *' && 'mensal' || 'curiosidade') }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pegar os dados
+        run: |
+          git fetch --depth 1 origin dados
+          mkdir dados && git archive FETCH_HEAD | tar -x -C dados
+      - name: Escrever o texto
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELO: ${{ vars.GEMINI_MODELO }}
+          CORPO_PR: ${{ runner.temp }}/corpo.md
+        run: python3 -m robo.resumos "$TIPO" dados
+      - name: Pedir a sua aprovação (Pull Request)
+        run: |
+          ramo="texto/$TIPO-$(date +%Y-%m)"
+          git config user.name "robo-clima"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$ramo"
+          git add conteudo
+          if git diff --cached --quiet; then echo "Nada novo."; exit 0; fi
+          git commit -q -m "Texto para aprovar: $TIPO $(date +%m/%Y)"
+          git push -q --force origin "$ramo"
+          if [ "$(gh pr list --head "$ramo" --state open --json number --jq length)" -gt 0 ]; then
+            gh pr edit "$ramo" --body-file "$RUNNER_TEMP/corpo.md"
+          else
+            gh pr create --base main --head "$ramo" --assignee "$GITHUB_REPOSITORY_OWNER" \
+              --title "Aprovar texto: $TIPO de $(date +%m/%Y)" --body-file "$RUNNER_TEMP/corpo.md"
+          fi
