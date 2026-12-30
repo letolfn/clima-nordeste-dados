@@ -174,15 +174,18 @@ class Robo(unittest.TestCase):
         self.assertEqual(len(base["PI"]["cidades"]), 224)
 
 
+BOM = "No sertão, a chuva é esperança e a previsão não é garantia. " * 9
+
+
 class Textos(unittest.TestCase):
     def test_mensal(self):
         with tempfile.TemporaryDirectory() as tmp:
             dias = {"%02d" % d: {c["ibge"]: 2.0 for c in util.carregar_cidades()} for d in range(1, 32)}
             util.gravar(os.path.join(tmp, "estado", "chuva", "2026-12.json"), dias)
             pedido = []
-            def ia(partes):
+            def ia(partes, minimo, maximo):
                 pedido.append(partes[-1]["text"])
-                return {"titulo": "Chuva em dezembro", "texto": "palavra " * 100}
+                return "Chuva em dezembro", "A chuva não veio. " * 20
             with mock.patch.object(resumos, "nota_conjunta", return_value=("u", b"%PDF")), \
                  mock.patch.object(resumos, "noticia_inmet", return_value=("n", "texto")), \
                  mock.patch.object(resumos, "gemini", ia):
@@ -202,16 +205,18 @@ class Textos(unittest.TestCase):
             usados.append(url)
             if "flash-latest" in url:
                 raise util.Falha("sem conexão")
-            return {"candidates": [{"content": {"parts": [{"text": '{"titulo":"t","texto":"x"}'}]}}]}
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps({"titulo": "t", "texto": BOM})}]}}]}
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "GEMINI_MODELO": ""}), \
              mock.patch.object(resumos, "baixar_json", rede), mock.patch("builtins.print"):
-            self.assertEqual(resumos.gemini([], pausa=0)["titulo"], "t")
+            self.assertEqual(resumos.gemini([], 60, 230, pausa=0)[0], "t")
             self.assertEqual(len(usados), 2)
             with mock.patch.object(resumos, "baixar_json", side_effect=util.Falha("HTTP 503")), self.assertRaises(util.Falha):
-                resumos.gemini([], pausa=0)
+                resumos.gemini([], 60, 230, pausa=0)
 
     def test_texto_ruim_e_recusado(self):
-        for texto in ("curto", "veja https://x.com " + "palavra " * 90):
+        self.assertEqual(resumos.conferir({"titulo": "t", "texto": BOM}, 60, 230)[1], BOM.strip())
+        sem = "Os profetas da chuva sao homens do sertao que observam a natureza. " * 8
+        for texto in ("curto", "veja https://x.com " + BOM, sem, BOM + " Isso nao vale."):
             with self.assertRaises(util.Falha):
                 resumos.conferir({"titulo": "t", "texto": texto}, 60, 230)
 
