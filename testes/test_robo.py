@@ -196,6 +196,20 @@ class Textos(unittest.TestCase):
             with self.assertRaises(util.Falha):
                 resumos.fatos(tmp, dt.date(2026, 12, 31))
 
+    def test_gemini_usa_o_modelo_reserva(self):
+        usados = []
+        def rede(url, **k):
+            usados.append(url)
+            if "flash-latest" in url:
+                raise util.Falha("sem conexão")
+            return {"candidates": [{"content": {"parts": [{"text": '{"titulo":"t","texto":"x"}'}]}}]}
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "GEMINI_MODELO": ""}), \
+             mock.patch.object(resumos, "baixar_json", rede), mock.patch("builtins.print"):
+            self.assertEqual(resumos.gemini([], pausa=0)["titulo"], "t")
+            self.assertEqual(len(usados), 2)
+            with mock.patch.object(resumos, "baixar_json", side_effect=util.Falha("HTTP 503")), self.assertRaises(util.Falha):
+                resumos.gemini([], pausa=0)
+
     def test_texto_ruim_e_recusado(self):
         for texto in ("curto", "veja https://x.com " + "palavra " * 90):
             with self.assertRaises(util.Falha):

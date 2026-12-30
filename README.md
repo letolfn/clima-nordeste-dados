@@ -28,7 +28,7 @@ O robô de dados funciona **sem nenhum** deles. Cada um liga uma parte extra.
 1. Abra https://aistudio.google.com/apikey e crie uma chave (é grátis).
 2. Crie o Secret `GEMINI_API_KEY` e cole a chave.
 
-Não ative cobrança nesse projeto do Google, para ficar sempre no plano grátis. O robô usa o modelo `gemini-flash-latest`. Para trocar, crie a variável `GEMINI_MODELO` na aba **Variables**.
+Não ative cobrança nesse projeto do Google, para ficar sempre no plano grátis. O robô usa o modelo `gemini-flash-latest` e, se ele não responder, o `gemini-3.5-flash-lite`. Para usar outro primeiro, crie a variável `GEMINI_MODELO` na aba **Variables**.
 
 ### 2. Conserto automático (assinatura Claude Pro)
 1. Se ainda não tiver o Claude Code no Terminal, instale: `curl -fsSL https://claude.ai/install.sh | bash`

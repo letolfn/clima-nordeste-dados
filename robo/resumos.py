@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 
 from .montar import comparar, normal_da_cidade
 from .util import RAIZ, Falha, agora, baixar, baixar_json, carregar_cidades, gravar, iso, ler, mm
@@ -92,14 +93,14 @@ def noticia_inmet(mes):
     return None, None
 
 
-def gemini(partes):
-    chave = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not chave:
-        raise Falha("falta a chave GEMINI_API_KEY nos Secrets")
-    modelo = os.environ.get("GEMINI_MODELO", "").strip() or "gemini-flash-latest"
+MODELOS = ["gemini-flash-latest", "gemini-3.5-flash-lite"]  # o segundo é o reserva, mais rápido
+
+
+def _perguntar(modelo, chave, partes):
     corpo = {
         "contents": [{"parts": partes}],
         "generationConfig": {
+            "thinkingConfig": {"thinkingLevel": "low"},
             "responseMimeType": "application/json",
             "responseSchema": {
                 "type": "OBJECT",
@@ -110,7 +111,7 @@ def gemini(partes):
     }
     r = baixar_json(
         "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % modelo,
-        dados=json.dumps(corpo).encode(), espera=120,
+        dados=json.dumps(corpo).encode(), espera=150, tentativas=1,
         cabecalhos={"Content-Type": "application/json", "x-goog-api-key": chave},
     )
     try:
@@ -118,6 +119,28 @@ def gemini(partes):
         return json.loads(t)
     except (KeyError, IndexError, ValueError, TypeError):
         raise Falha("a IA respondeu em formato inesperado")
+
+
+def gemini(partes, pausa=60):
+    """Tenta cada modelo; se todos falharem, espera um pouco e tenta mais uma vez."""
+    chave = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not chave:
+        raise Falha("falta a chave GEMINI_API_KEY nos Secrets")
+    preferido = os.environ.get("GEMINI_MODELO", "").strip()
+    modelos = ([preferido] if preferido else []) + [m for m in MODELOS if m != preferido]
+    erros = []
+    for volta in range(2):
+        if volta:
+            time.sleep(pausa)
+        for m in modelos:
+            try:
+                r = _perguntar(m, chave, partes)
+                print("Escrito por", m, flush=True)
+                return r
+            except Falha as e:
+                erros.append("%s: %s" % (m, e))
+                print("  tentativa falhou -", erros[-1], flush=True)
+    raise Falha("; ".join(erros[-len(modelos):]))
 
 
 def conferir(r, minimo, maximo):
