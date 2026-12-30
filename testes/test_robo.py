@@ -110,6 +110,32 @@ class Montagem(unittest.TestCase):
         self.assertEqual((r["d24"], r["mes"]), (4, None))
 
 
+class ParaOApp(unittest.TestCase):
+    def test_30_dias(self):
+        dias = {"2026-12": {"%02d" % d: {"1": 1.0} for d in range(1, 30)}, "2026-11": {"30": {"1": 5.0}}}
+        self.assertEqual(montar.ultimos_30_dias("1", dias, dt.date(2026, 12, 29)), 34)
+        del dias["2026-11"]
+        self.assertIsNone(montar.ultimos_30_dias("1", dias, dt.date(2026, 12, 29)))
+
+    def test_grafico_de_12_meses(self):
+        c = util.carregar_cidades()[0]
+        normais = util.ler(os.path.join(util.RAIZ, "base", "normais.json"))
+        g = montar.chuva_por_mes(c, {"2026-11": {c["ibge"]: 80.4}}, normais, dt.date(2027, 1, 5), 7)
+        self.assertEqual((g[0]["mes"], g[-1]["mes"], len(g)), ("2026-02", "2027-01", 12))
+        self.assertEqual((g[-1]["mm"], g[-3]["mm"], g[-2]["mm"]), (7, 80, None))
+
+    def test_lista_de_acudes_do_piaui(self):
+        lugares = util.ler(os.path.join(util.RAIZ, "base", "lugares_acudes.json"))
+        hoje = amostra("acudes_hoje.json")
+        com, _ = fontes.ler_acudes(hoje, [], dt.date(2026, 12, 29), lugares)
+        base = util.ler(os.path.join(util.RAIZ, "base", "cidades.json"))["PI"]
+        l = montar.acudes_do_estado(base["nome"], com, fontes.acudes_sem_dado(hoje, com, lugares), base["cidades"])
+        self.assertEqual(len(l), 25)
+        self.assertEqual([a["nome"] for a in l[:3]], ["Jenipapo", "Petrônio Portela", "Bocaina"])
+        self.assertTrue(all(a["municipio"] for a in l))
+        self.assertIsNone(l[3]["volume_pct"])
+
+
 class Robo(unittest.TestCase):
     """A regra mais importante: falha nunca apaga dado bom."""
 

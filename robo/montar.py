@@ -4,7 +4,7 @@ import datetime as dt
 import os
 import shutil
 
-from .util import RAIZ, agora, de_iso, gravar, iso, km, ler, mm
+from .util import RAIZ, agora, chave, de_iso, gravar, iso, km, ler, mm
 
 MARGEM = 0.20  # até 20% de diferença conta como "perto do normal"
 
@@ -54,6 +54,37 @@ def chuva_da_cidade(c, dias_por_mes, estacoes, hoje):
     }
 
 
+def ultimos_30_dias(ibge, dias_por_mes, fim):
+    """Soma dos 30 dias que terminam em `fim`. None se faltar algum dia."""
+    total = 0.0
+    for n in range(30):
+        d = fim - dt.timedelta(days=n)
+        v = dias_por_mes.get(d.strftime("%Y-%m"), {}).get("%02d" % d.day, {}).get(ibge)
+        if v is None:
+            return None
+        total += v
+    return mm(total)
+
+
+def chuva_por_mes(c, totais, normais, hoje, do_mes):
+    """Os últimos 12 meses, para o gráfico. O mês atual ainda está incompleto."""
+    out, d = [], hoje.replace(day=1)
+    for n in range(12):
+        m = d.strftime("%Y-%m")
+        v = do_mes if n == 0 else totais.get(m, {}).get(c["ibge"])
+        out.append({"mes": m, "mm": None if v is None else round(v), "normal": round(normal_da_cidade(c, normais, d.month)[0])})
+        d = (d - dt.timedelta(days=1)).replace(day=1)
+    return out[::-1]
+
+
+def acudes_do_estado(uf_nome, com_dado, sem_dado, cidades_base):
+    nomes = {(la, lo): nome for _, nome, la, lo in cidades_base}
+    lista = [a for a in com_dado + sem_dado if a["uf"] == chave(uf_nome)]
+    lista.sort(key=lambda a: (a["volume_pct"] is None, -(a.get("capacidade_hm3") or 0)))
+    return [{"nome": a["nome"], "municipio": nomes.get((a["lat"], a["lon"])), "volume_pct": a["volume_pct"],
+             "tendencia": a["tendencia"], "data": a["data"], "capacidade_hm3": a.get("capacidade_hm3")} for a in lista]
+
+
 def montar(ctx):
     t = agora()
     hoje = t.date()
@@ -63,8 +94,11 @@ def montar(ctx):
     estacoes = ler(ctx.estado("estacoes.json"), {})
     normais = ler(os.path.join(RAIZ, "base", "normais.json"))
     avisos = [a for a in ler(ctx.estado("avisos.json"), []) if de_iso(a["fim"]) >= t]
-    anterior = hoje.replace(day=1) - dt.timedelta(days=1)
-    dias_por_mes = {m: ler(ctx.estado("chuva/%s.json" % m), {}) for m in (anterior.strftime("%Y-%m"), hoje.strftime("%Y-%m"))}
+    recentes = {(hoje - dt.timedelta(days=n)).strftime("%Y-%m") for n in range(35)}
+    dias_por_mes = {m: ler(ctx.estado("chuva/%s.json" % m), {}) for m in recentes}
+    totais = ler(ctx.estado("chuva_meses.json"), {})
+    com_chuva = ["%s-%s" % (m, max(d)) for m, d in dias_por_mes.items() if d]
+    ultimo_dia = dt.date.fromisoformat(max(com_chuva)) if com_chuva else None
     por_pasta = {}
     for c in ctx.cidades:
         p = prev.get(c["ibge"]) or {"em": None, "dias": []}
@@ -95,6 +129,8 @@ def montar(ctx):
                 "normal_ate_hoje_mm": None if ate_hoje is None else round(ate_hoje),
                 "normal_estacao": estacao,
                 "comparacao": comparar(chuva["mes"], ate_hoje),
+                "chuva_30d_mm": ultimos_30_dias(c["ibge"], dias_por_mes, ultimo_dia) if ultimo_dia else None,
+                "chuva_meses": chuva_por_mes(c, totais, normais, hoje, chuva["mes"]),
                 "acude_mais_perto": acude,
                 "queimadas_perto": fogo.get(c["ibge"]),
                 "avisos": [
@@ -108,6 +144,13 @@ def montar(ctx):
         )
     for pasta, lista in por_pasta.items():
         gravar(ctx.site(pasta + "/cidades.json"), lista)
+    base = ler(os.path.join(RAIZ, "base", "cidades.json"))
+    sem_dado, estados = ler(ctx.estado("acudes_sem_dado.json"), []), []
+    for uf in sorted({c["uf"] for c in ctx.cidades}):
+        e = base[uf]
+        estados.append({"uf": uf, "nome": e["nome"], "pasta": e["pasta"]})
+        gravar(ctx.site(e["pasta"] + "/acudes.json"), acudes_do_estado(e["nome"], acudes, sem_dado, e["cidades"]))
+    gravar(ctx.site("estados.json"), estados)
     gravar(ctx.site("avisos.json"), {"atualizado": ctx.status["fontes"].get("avisos", {}).get("ultima_atualizacao"), "avisos": avisos})
     gravar(ctx.site("status.json"), dict(ctx.status, gerado=iso(t)))
     # páginas fixas e textos já aprovados (os que estão na branch main)
@@ -117,4 +160,5 @@ def montar(ctx):
         nomes = sorted(f for f in os.listdir(origem) if f.endswith(".json"))
         for f in nomes:
             gravar(ctx.site("%s/%s" % (tipo, f)), ler(os.path.join(origem, f)))
+        gravar(ctx.site(tipo + "/todos.json"), [ler(os.path.join(origem, f)) for f in reversed(nomes)][:24])
         gravar(ctx.site(tipo + "/ultimo.json"), ler(os.path.join(origem, nomes[-1])) if nomes else None)

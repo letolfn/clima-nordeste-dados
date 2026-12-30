@@ -8,6 +8,8 @@ Sistema que junta dados públicos de clima e publica arquivos JSON pequenos para
 |---|---|
 | Cidades | https://letolfn.github.io/clima-nordeste-dados/piaui/cidades.json |
 | Uma cidade (Itaueira) | https://letolfn.github.io/clima-nordeste-dados/piaui/2205102.json |
+| Estados disponíveis | https://letolfn.github.io/clima-nordeste-dados/estados.json |
+| Açudes do estado | https://letolfn.github.io/clima-nordeste-dados/piaui/acudes.json |
 | Avisos | https://letolfn.github.io/clima-nordeste-dados/avisos.json |
 | Situação das fontes | https://letolfn.github.io/clima-nordeste-dados/status.json |
 | Último resumo mensal | https://letolfn.github.io/clima-nordeste-dados/resumos/ultimo.json |
@@ -92,6 +94,8 @@ As cidades, as normais e os açudes dos 9 estados já estão em `base/`. Os arqu
 | `normal_mes_mm` | média do mês inteiro (INMET, 1991-2020) na estação `normal_estacao` |
 | `normal_ate_hoje_mm` | a parte do normal que corresponde aos dias já passados |
 | `comparacao` | `acima do normal`, `abaixo do normal` ou `perto do normal` |
+| `chuva_30d_mm` | chuva dos últimos 30 dias (estimativa do INPE) |
+| `chuva_meses` | os últimos 12 meses, com o normal de cada um. O último é o mês atual, ainda incompleto |
 | `acude_mais_perto` | açude mais perto com dado dos últimos 30 dias. Passa de 100% quando está sangrando |
 | `queimadas_perto` | locais com fogo a até 50 km da sede, nas últimas 48 horas |
 | `avisos` | avisos do INMET para a cidade. Os detalhes estão em `avisos.json`, pelo `id` |

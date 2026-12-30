@@ -203,10 +203,10 @@ def chuva(ctx):
     ultimo_mes = hoje.replace(day=1) - dt.timedelta(days=1)
     codigos = {c["ibge"] for c in ctx.cidades}
     meses = {}
-    for m in (ultimo_mes, hoje):
+    for m in ((hoje - dt.timedelta(days=31)).replace(day=1), ultimo_mes, hoje):
         meses[m.strftime("%Y-%m")] = ler(ctx.estado("chuva/%s.json" % m.strftime("%Y-%m")), {})
-    querer, d = [], hoje if hoje.day > 5 else ultimo_mes
-    d = d.replace(day=1)
+    # desde o dia 1º do mês de 31 dias atrás: serve para o mês, para os 30 dias e para fechar o mês passado
+    querer, d = [], (hoje - dt.timedelta(days=31)).replace(day=1)
     while d <= hoje:
         tem = meses[d.strftime("%Y-%m")].get("%02d" % d.day)
         # os 2 últimos dias são rebaixados porque o INPE ainda pode corrigi-los
@@ -241,8 +241,40 @@ def chuva(ctx):
             ultimo = max(ultimo or "", "%s-%s" % (m, max(dias)))
     if erros:
         raise Falha(erros[0])
+    fechar_meses(ctx, hoje, codigos, meses, um)
     if not ultimo or (hoje - dt.date.fromisoformat(ultimo)).days > 2:
         raise Falha("o INPE não publica chuva nova desde %s" % ultimo)
+
+
+def fechar_meses(ctx, hoje, codigos, diarios, um, por_vez=3):
+    """Guarda o total de cada um dos 11 meses anteriores, para o gráfico do app.
+
+    Os meses antigos são baixados poucos por vez, para a rodada não demorar.
+    """
+    arq = ctx.estado("chuva_meses.json")
+    totais, baixados, d = ler(arq, {}), 0, hoje.replace(day=1)
+    for _ in range(11):
+        fim = d - dt.timedelta(days=1)
+        d = fim.replace(day=1)
+        m = d.strftime("%Y-%m")
+        if codigos <= set(totais.get(m, {})) and (hoje - fim).days > 5:
+            continue
+        dias = dict(diarios.get(m, {}))
+        faltam = [d + dt.timedelta(days=n) for n in range(fim.day)
+                  if not codigos <= set(dias.get("%02d" % (n + 1), {}))]
+        if faltam:
+            if baixados >= por_vez or (hoje - fim).days <= 5:
+                continue
+            baixados += 1
+            with ThreadPoolExecutor(3) as ex:
+                for dia, v in ex.map(um, faltam):
+                    if isinstance(v, dict):
+                        dias["%02d" % dia.day] = v
+        if len(dias) == fim.day and all(codigos <= set(v) for v in dias.values()):
+            totais[m] = {c: round(sum(v[c] for v in dias.values()), 1) for c in codigos}
+            gravar(arq, totais)
+        else:
+            print("  mês incompleto no INPE:", m, len(dias), "dias")
 
 
 # ---------- INPE: queimadas ----------
@@ -319,9 +351,24 @@ def ler_acudes(atual, antes, hoje, lugares):
             tendencia = "subindo" if dif > 0.3 else "descendo" if dif < -0.3 else "estável"
         out.append(
             {"nome": _titulo(x["reservatorio"]), "uf": k[0], "lat": lugar[0], "lon": lugar[1],
-             "volume_pct": round(pct), "tendencia": tendencia, "data": d.isoformat()}
+             "volume_pct": round(pct), "tendencia": tendencia, "data": d.isoformat(),
+             "capacidade_hm3": numero(x.get("capacidade"))}
         )
     return out, perdidos
+
+
+def acudes_sem_dado(atual, com_dado, lugares):
+    """Açudes que a ANA lista, mas sem medição nos últimos 30 dias."""
+    tem = {(a["uf"], chave(a["nome"]), a["lat"]) for a in com_dado}
+    out = []
+    for x in atual:
+        if x.get("estado") in (None, "TOTAL"):
+            continue
+        uf, lugar = chave(x["estado"]), lugares.get(chave(x["estado"]) + "|" + chave(x["municipio"]))
+        if lugar and (uf, chave(x["reservatorio"]), lugar[0]) not in tem:
+            out.append({"nome": _titulo(x["reservatorio"]), "uf": uf, "lat": lugar[0], "lon": lugar[1],
+                        "volume_pct": None, "tendencia": None, "data": None, "capacidade_hm3": numero(x.get("capacidade"))})
+    return out
 
 
 def acudes(ctx):
@@ -335,9 +382,11 @@ def acudes(ctx):
         return r
 
     lugares = ler(os.path.join(RAIZ, "base", "lugares_acudes.json"))
-    out, perdidos = ler_acudes(buscar(hoje), buscar(hoje - dt.timedelta(days=15)), hoje, lugares)
+    atual = buscar(hoje)
+    out, perdidos = ler_acudes(atual, buscar(hoje - dt.timedelta(days=15)), hoje, lugares)
     if len(out) < 100:
         raise Falha("a ANA devolveu só %d açudes com dado recente" % len(out))
     if perdidos:
         print("  açudes sem lugar conhecido:", sorted(set(perdidos)))
     gravar(ctx.estado("acudes.json"), out)
+    gravar(ctx.estado("acudes_sem_dado.json"), acudes_sem_dado(atual, out, lugares))
