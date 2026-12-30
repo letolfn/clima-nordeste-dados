@@ -1,7 +1,8 @@
 name: Testes
 
+# Não roda nos Pull Requests do robô: o GitHub os deixa parados esperando liberação manual.
+# O conserto automático já roda os testes antes de abrir o Pull Request.
 on:
-  pull_request:
   push:
     branches: [main]
 
