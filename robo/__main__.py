@@ -34,7 +34,8 @@ class Contexto:
 
 
 def esta_na_hora(s, minutos, t):
-    ultima = s.get("ultima_atualizacao")
+    # conta do começo da última busca boa: a previsão das 1.794 cidades demora para terminar
+    ultima = s.get("ultima_tentativa") if s.get("ok") else s.get("ultima_atualizacao")
     # se falhou, "ultima_atualizacao" não anda, então ele tenta de novo na hora seguinte
     return not ultima or t - de_iso(ultima) >= dt.timedelta(minutes=minutos)
 

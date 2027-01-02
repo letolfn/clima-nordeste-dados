@@ -1,6 +1,6 @@
 # Clima Nordeste: dados
 
-Sistema que junta dados públicos de clima e publica arquivos JSON pequenos para o app **Clima Nordeste**. Começa com os 224 municípios do Piauí e já está pronto para os outros estados do Nordeste.
+Sistema que junta dados públicos de clima e publica arquivos JSON pequenos para o app **Clima Nordeste**. Cobre os 1.794 municípios dos 9 estados do Nordeste.
 
 ## Links
 
@@ -62,7 +62,7 @@ Se o e-mail não chegar, veja https://github.com/settings/notifications e deixe 
 | O quê | Quando |
 |---|---|
 | Avisos | a cada 1 hora |
-| Previsão, chuva, estações, queimadas | a cada 3 horas |
+| Previsão, chuva, estações, queimadas | a cada 3 horas (a previsão das 1.794 cidades leva perto de meia hora) |
 | Açudes | 1 vez por dia |
 | Resumo da quadra chuvosa | todo dia 2 |
 | Curiosidade: profetas da chuva | 5 de janeiro |
@@ -72,15 +72,9 @@ O GitHub às vezes atrasa os horários em alguns minutos.
 
 Para rodar na hora: aba **Actions → Robô de dados → Run workflow**.
 
-## Adicionar um estado
+## Tirar ou pôr um estado
 
-Edite só o arquivo [`estados.json`](estados.json):
-
-```json
-["PI", "CE"]
-```
-
-As cidades, as normais e os açudes dos 9 estados já estão em `base/`. Os arquivos novos aparecem em `/ceara/`, `/maranhao/`, `/rio-grande-do-norte/` etc. Cada 100 cidades somam cerca de 1 minuto e meio à busca da previsão. Os textos com IA continuam falando só do Piauí.
+A lista fica em [`estados.json`](estados.json), com as siglas. As cidades, as normais e os açudes dos 9 estados estão em `base/`. Cada estado tem a sua pasta: `/ceara/`, `/maranhao/`, `/rio-grande-do-norte/` etc.
 
 ## O arquivo de uma cidade
 

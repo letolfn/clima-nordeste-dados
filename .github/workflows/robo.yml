@@ -22,7 +22,7 @@ concurrency: # nunca dois robôs ao mesmo tempo
 jobs:
   atualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 120 # as 1.794 cidades levam perto de meia hora
     permissions:
       contents: write # guardar os dados na branch "dados"
       pages: write

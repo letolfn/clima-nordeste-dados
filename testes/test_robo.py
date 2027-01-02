@@ -159,7 +159,7 @@ class Robo(unittest.TestCase):
         return ctx
 
     def cidade(self, ctx):
-        return util.ler(ctx.site("piaui/%s.json" % self.cidades[0]["ibge"]))
+        return util.ler(ctx.site("%(pasta)s/%(ibge)s.json" % self.cidades[0]))
 
     def test_falha_mantem_o_ultimo_dado_bom(self):
         with mock.patch.dict(robo.FONTES, {"previsao": 170}, clear=True):
@@ -174,6 +174,22 @@ class Robo(unittest.TestCase):
             self.rede = True
             s = self.rodar().status["fontes"]["previsao"]
             self.assertEqual((s["ok"], s["falhas_seguidas"], s["erro"]), (True, 0, None))
+
+    def test_inmet_fora_do_ar_no_meio_para_logo(self):
+        self.cidades = util.carregar_cidades()[:200]
+        pedidos = []
+        def rede(url, **k):
+            pedidos.append(url)
+            if len(pedidos) > 50:
+                raise util.Falha("sem conexão")
+            return self.baixar_json(url)
+        ctx = robo.Contexto(self.tmp.name, self.cidades)
+        with mock.patch.object(fontes, "baixar_json", rede), mock.patch("builtins.print"), \
+             mock.patch.dict(robo.FONTES, {"previsao": 170}, clear=True):
+            robo.rodar(ctx, forcar=True)
+        self.assertLess(len(pedidos), 70)
+        self.assertFalse(ctx.status["fontes"]["previsao"]["ok"])
+        self.assertEqual(len(util.ler(ctx.estado("previsao.json"))), 50)  # o que veio foi guardado
 
     def test_erro_de_programa_tambem_nao_derruba(self):
         with mock.patch.dict(robo.FONTES, {"previsao": 170}, clear=True):
@@ -193,11 +209,15 @@ class Robo(unittest.TestCase):
         self.assertFalse(robo.esta_na_hora(s, 170, t))
         self.assertTrue(robo.esta_na_hora(s, 60, t))
         self.assertTrue(robo.esta_na_hora({}, 170, t))
+        # a busca demorou 40 min: conta do começo dela, não do fim
+        s = {"ok": True, "ultima_tentativa": util.iso(t - dt.timedelta(minutes=180)), "ultima_atualizacao": util.iso(t - dt.timedelta(minutes=140))}
+        self.assertTrue(robo.esta_na_hora(s, 170, t))
+        self.assertFalse(robo.esta_na_hora(dict(s, ok=False), 170, t))
 
     def test_todos_os_estados_do_nordeste_estao_prontos(self):
         base = util.ler(os.path.join(util.RAIZ, "base", "cidades.json"))
         self.assertEqual(sum(len(e["cidades"]) for e in base.values()), 1794)
-        self.assertEqual(len(base["PI"]["cidades"]), 224)
+        self.assertEqual(len(util.carregar_cidades()), 1794)
 
 
 BOM = "No sertão, a chuva é esperança e a previsão não é garantia. " * 9
@@ -220,6 +240,11 @@ class Textos(unittest.TestCase):
             self.assertTrue(obj["texto"].endswith(resumos.AVISO))
             self.assertEqual(f["chuva_media_mm"], 62)
             self.assertIn("dezembro de 2026", pedido[0])
+            self.assertEqual(len(f["por_estado"]), 9)
+            with mock.patch.object(resumos, "nota_conjunta", return_value=("u", b"%PDF")), mock.patch("builtins.print"), \
+                 mock.patch.object(resumos, "noticia_inmet", side_effect=util.Falha("sem conexão")), \
+                 mock.patch.object(resumos, "gemini", ia):
+                self.assertEqual(len(resumos.mensal(tmp, dt.date(2027, 1, 2))[2]["fontes"]), 1)
             del dias["31"]
             util.gravar(os.path.join(tmp, "estado", "chuva", "2026-12.json"), dias)
             with self.assertRaises(util.Falha):

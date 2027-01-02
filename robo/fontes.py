@@ -10,6 +10,7 @@ import io
 import os
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import grib
@@ -23,6 +24,7 @@ SAR = "https://www.ana.gov.br/sar/restportal/api/retornaMedicoes"
 
 RAIO_QUEIMADAS_KM = 50
 RAIO_ESTACAO_KM = 30
+LIMITE_PREVISAO_S = 60 * 60  # com o INMET lento, guarda o que já veio e segue com as outras fontes
 CHUVA = re.compile(r"chuv|pancada|trovoada|tempestade|temporal|garoa", re.I)
 
 
@@ -71,21 +73,23 @@ def previsao(ctx):
     arq = ctx.estado("previsao.json")
     guardado = ler(arq, {})
     trava, novos, icones, erros = threading.Lock(), {}, {}, []
-    parar = threading.Event()
+    parar, inicio, seguidos = threading.Event(), time.monotonic(), [0]
 
     def uma(c):
-        if parar.is_set():
+        if parar.is_set() or time.monotonic() - inicio > LIMITE_PREVISAO_S:
             return
         try:
             dias, ic = ler_previsao(baixar_json("%s/previsao/%s" % (PREVMET, c["ibge"])) or {}, c["ibge"])
             with trava:
                 novos[c["ibge"]] = {"em": iso(agora()), "dias": dias}
+                seguidos[0] = 0
                 icones.update(ic)
         except Exception as e:
             with trava:
                 erros.append("%s: %s" % (c["nome"], e if isinstance(e, Falha) else type(e).__name__))
-                if len(erros) >= 10 and not novos:
-                    parar.set()  # o INMET está fora do ar: não insiste 224 vezes
+                seguidos[0] += 1
+                if seguidos[0] >= 10:
+                    parar.set()  # o INMET está fora do ar: não insiste em todas as cidades
 
     with ThreadPoolExecutor(3) as ex:  # devagar, para não sobrecarregar o INMET
         list(ex.map(uma, ctx.cidades))
@@ -103,7 +107,7 @@ def previsao(ctx):
             with open(destino, "wb") as f:
                 f.write(png)
     if len(novos) < 0.95 * len(ctx.cidades):
-        raise Falha("só %d de %d cidades responderam; ex.: %s" % (len(novos), len(ctx.cidades), erros[0]))
+        raise Falha("só %d de %d cidades responderam; ex.: %s" % (len(novos), len(ctx.cidades), erros[0] if erros else "demorou demais"))
 
 
 # ---------- INMET: avisos ----------
@@ -246,10 +250,10 @@ def chuva(ctx):
         raise Falha("o INPE não publica chuva nova desde %s" % ultimo)
 
 
-def fechar_meses(ctx, hoje, codigos, diarios, um, por_vez=3):
+def fechar_meses(ctx, hoje, codigos, diarios, um, por_vez=11):
     """Guarda o total de cada um dos 11 meses anteriores, para o gráfico do app.
 
-    Os meses antigos são baixados poucos por vez, para a rodada não demorar.
+    Só baixa muito na primeira vez ou quando entra um estado novo (uns 5 minutos).
     """
     arq = ctx.estado("chuva_meses.json")
     totais, baixados, d = ler(arq, {}), 0, hoje.replace(day=1)
